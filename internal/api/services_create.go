@@ -150,7 +150,8 @@ func (h *ServicesHandler) handleSingleMode(c *gin.Context, req *ServiceCreateReq
 	}
 
 	// 使用直接URL模式创建隧道，超时时间为 3 秒
-	if err := h.tunnelService.QuickCreateTunnelDirectURL(req.Inbounds.MasterID, tunnelURL, tunnelName, 3*time.Second); err != nil {
+	tunnelID, instanceID, err := h.tunnelService.QuickCreateTunnelDirectURLWithResult(req.Inbounds.MasterID, tunnelURL, tunnelName, 3*time.Second)
+	if err != nil {
 		c.JSON(400, gin.H{
 			"success": false,
 			"error":   "Failed to create single-end tunnel: " + err.Error(),
@@ -158,39 +159,34 @@ func (h *ServicesHandler) handleSingleMode(c *gin.Context, req *ServiceCreateReq
 		return
 	}
 
-	// 获取创建的隧道ID和instanceID
-	tunnelID, _ := h.getTunnelIDByName(tunnelName)
-
 	// 生成服务ID并更新peer信息
-	if tunnelID > 0 {
-		// 获取隧道的instanceID
-		instanceID, err := h.tunnelService.GetInstanceIDByTunnelID(tunnelID)
-		if err == nil {
-			// 生成UUID作为sid
-			sid := uuid.New().String()
+	if tunnelID > 0 && instanceID != "" {
+		// 生成UUID作为sid
+		sid := uuid.New().String()
 
-			// 计算服务类型（single模式下只需要判断扩展目标地址）
-			serviceType := strconv.Itoa(req.ServiceType)
+		// 计算服务类型（single模式下只需要判断扩展目标地址）
+		serviceType := strconv.Itoa(req.ServiceType)
 
-			// 构建peer对象
-			peer := &models.Peer{
-				SID:  &sid,
-				Type: &serviceType,
-			}
-
-			// 如果TunnelName有值，设置alias
-			if req.TunnelName != "" {
-				peer.Alias = &req.TunnelName
-			}
-
-			// 调用UpdateInstancePeers更新peer信息
-			_, err := nodepass.UpdateInstancePeers(req.Inbounds.MasterID, instanceID, peer)
-			if err != nil {
-				log.Warnf("[API] 更新隧道peer信息失败，但不影响创建: %v", err)
-			} else {
-				log.Infof("[API] 成功更新隧道peer信息: sid=%s, type=%s, alias=%s", sid, serviceType, req.TunnelName)
-			}
+		// 构建peer对象
+		peer := &models.Peer{
+			SID:  &sid,
+			Type: &serviceType,
 		}
+
+		// 如果TunnelName有值，设置alias
+		if req.TunnelName != "" {
+			peer.Alias = &req.TunnelName
+		}
+
+		// 调用UpdateInstancePeers更新peer信息
+		_, err := nodepass.UpdateInstancePeers(req.Inbounds.MasterID, instanceID, peer)
+		if err != nil {
+			log.Warnf("[API] 更新隧道peer信息失败，但不影响创建: %v", err)
+		} else {
+			log.Infof("[API] 成功更新隧道peer信息: sid=%s, type=%s, alias=%s", sid, serviceType, req.TunnelName)
+		}
+	} else {
+		log.Warnf("[API] 单端隧道已创建但未能获取隧道信息，服务记录未建立: tunnelID=%d, instanceID=%s", tunnelID, instanceID)
 	}
 
 	c.JSON(200, gin.H{

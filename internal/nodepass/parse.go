@@ -299,7 +299,6 @@ func ParseTunnelURL(rawURL string) *models.Tunnel {
 // - Update 时用 map - 当使用 Updates(map[string]interface{}) 时，GORM 不会调用字段的序列化方法，而是直接把 map中的值传给 SQLite 驱动
 func TunnelToMap(tunnel *models.Tunnel) map[string]interface{} {
 	updates := map[string]interface{}{
-		"name":            tunnel.Name,
 		"status":          tunnel.Status,
 		"type":            tunnel.Type,
 		"tcp_rx":          tunnel.TCPRx,
@@ -324,6 +323,10 @@ func TunnelToMap(tunnel *models.Tunnel) map[string]interface{} {
 		"proxy_protocol":  tunnel.ProxyProtocol,
 		"config_line":     tunnel.ConfigLine,
 		"listen_type":     tunnel.ListenType,
+	}
+	// 仅在名称非空时更新，避免 SSE 更新事件在创建/重命名期间用空别名覆盖隧道名称。
+	if tunnel.Name != "" {
+		updates["name"] = tunnel.Name
 	}
 
 	if tunnel.CertPath != nil {

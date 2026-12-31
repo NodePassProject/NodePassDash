@@ -3076,10 +3076,17 @@ func (s *Service) MigrateServiceSID() (int64, error) {
 // QuickCreateTunnelDirectURL 根据完整 URL 快速创建隧道实例，直接传递URL给NodePass API
 // 这个方法避免了URL解析->重新组装的过程，提高性能并减少错误风险
 func (s *Service) QuickCreateTunnelDirectURL(endpointID int64, rawURL string, name string, timeout time.Duration) error {
+	_, _, err := s.QuickCreateTunnelDirectURLWithResult(endpointID, rawURL, name, timeout)
+	return err
+}
+
+// QuickCreateTunnelDirectURLWithResult 与 QuickCreateTunnelDirectURL 相同，但返回隧道ID和实例ID，
+// 避免调用方在创建后通过隧道名称反查时受到 SSE 别名同步竞态的影响。
+func (s *Service) QuickCreateTunnelDirectURLWithResult(endpointID int64, rawURL string, name string, timeout time.Duration) (int64, string, error) {
 	// 1. 基本验证：只解析URL进行格式验证，但不使用解析结果重新组装
 	parsedTunnel := nodepass.ParseTunnelURL(rawURL)
 	if parsedTunnel == nil {
-		return errors.New("无效的隧道URL格式")
+		return 0, "", errors.New("无效的隧道URL格式")
 	}
 
 	// 2. 生成隧道名称
@@ -3098,9 +3105,9 @@ func (s *Service) QuickCreateTunnelDirectURL(endpointID int64, rawURL string, na
 	err := s.db.Raw(`SELECT url, api_path, api_key, name FROM endpoints WHERE id = ?`, endpointID).Scan(&endpoint).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return errors.New("指定的端点不存在")
+			return 0, "", errors.New("指定的端点不存在")
 		}
-		return fmt.Errorf("查询端点信息失败: %v", err)
+		return 0, "", fmt.Errorf("查询端点信息失败: %v", err)
 	}
 
 	// 4. 直接使用原始URL调用NodePass API创建实例
@@ -3109,7 +3116,7 @@ func (s *Service) QuickCreateTunnelDirectURL(endpointID int64, rawURL string, na
 	resp, err := nodepass.CreateInstance(endpointID, rawURL)
 	if err != nil {
 		log.Errorf("[NodePass] 直接URL创建实例失败 endpoint=%d url=%s err=%v", endpointID, rawURL, err)
-		return err
+		return 0, "", err
 	}
 
 	log.Infof("[API] NodePass API 创建成功，instanceID=%s，开始等待SSE通知", resp.ID)
@@ -3168,7 +3175,7 @@ func (s *Service) QuickCreateTunnelDirectURL(endpointID int64, rawURL string, na
 		}
 
 		log.Infof("[API] 隧道创建成功（直接URL模式）: %s (ID: %d, InstanceID: %s)", finalName, tunnelID, resp.ID)
-		return nil
+		return tunnelID, resp.ID, nil
 	}
 
 	// 10. 等待超时，记录警告但不执行手动创建（因为实例已经在NodePass中创建）
@@ -3185,7 +3192,7 @@ func (s *Service) QuickCreateTunnelDirectURL(endpointID int64, rawURL string, na
 	}
 	s.db.Create(&operationLog)
 
-	return fmt.Errorf("等待数据库同步超时，但NodePass实例已创建(instanceID: %s)", resp.ID)
+	return 0, resp.ID, fmt.Errorf("等待数据库同步超时，但NodePass实例已创建(instanceID: %s)", resp.ID)
 }
 
 // derefStr 安全地解引用 *string,nil 时返回空串。仅用于日志打印,避免 fmt 把 *string 输出成 `%!s(*string=0xc…)`。
